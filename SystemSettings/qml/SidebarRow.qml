@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Effects
 
 Item {
     id: row
@@ -50,6 +51,11 @@ Item {
             asynchronous: true
             mipmap: true
             smooth: true
+            layer.enabled: Theme.iconTintActive
+            layer.effect: MultiEffect {
+                colorization: Theme.iconTintAmount
+                colorizationColor: Theme.iconTint
+            }
         }
 
         Text {

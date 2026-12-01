@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 Item {
     id: row
@@ -51,6 +52,11 @@ Item {
         height: 24
         asynchronous: true
         mipmap: true
+        layer.enabled: Theme.iconTintActive
+        layer.effect: MultiEffect {
+            colorization: Theme.iconTintAmount
+            colorizationColor: Theme.iconTint
+        }
     }
 
     AppTile {

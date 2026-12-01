@@ -9,8 +9,8 @@ Scope {
     id: root
 
     readonly property int strips: 140
-    readonly property int durMin: 360
-    readonly property int durRes: 450
+    readonly property int durMin: 480
+    readonly property int durRes: 480
 
     property string state: "idle"
     property string dir: "in"

@@ -17,6 +17,7 @@
 
 const QString ShellCtl::userPath = QDir::homePath() + QStringLiteral("/.config/quickshell/macos/userconfig.json");
 const QString ShellCtl::eqPath = QDir::homePath() + QStringLiteral("/.config/aureli/config.json");
+const QString ShellCtl::wallpaperPalettePath = QDir::homePath() + QStringLiteral("/.config/hypr/scripts/quickshell/qs_colors.json");
 
 QString ShellCtl::shellDir() const
 {
@@ -28,11 +29,15 @@ ShellCtl::ShellCtl(QObject *parent)
 {
     reloadUser();
     reloadEq();
+    reloadWallpaperPalette();
     m_watcher.addPath(userPath);
     m_watcher.addPath(eqPath);
+    if (QFileInfo::exists(wallpaperPalettePath))
+        m_watcher.addPath(wallpaperPalettePath);
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &p) {
         if (p == userPath) reloadUser();
         else if (p == eqPath) reloadEq();
+        else if (p == wallpaperPalettePath) reloadWallpaperPalette();
         if (!m_watcher.files().contains(p))
             m_watcher.addPath(p);
     });
@@ -72,6 +77,15 @@ void ShellCtl::reloadEq()
 {
     m_eq = readJson(eqPath);
     emit eqCfgChanged();
+}
+
+void ShellCtl::reloadWallpaperPalette()
+{
+    const QVariantMap palette = readJson(wallpaperPalettePath);
+    if (palette == m_wallpaperPalette)
+        return;
+    m_wallpaperPalette = palette;
+    emit wallpaperPaletteChanged();
 }
 
 QVariant ShellCtl::mapGet(const QVariantMap &m, const QString &dotted, const QVariant &def)

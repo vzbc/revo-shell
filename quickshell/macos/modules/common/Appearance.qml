@@ -25,6 +25,17 @@ Singleton {
         }
         onFileChanged: reload()
     }
+    property var wallpaperColors: ({})
+    FileView {
+        id: wallpaperColorFile
+        path: "file:///home/revo/.config/hypr/scripts/quickshell/qs_colors.json"
+        watchChanges: true
+        onLoaded: {
+            try { root.wallpaperColors = JSON.parse(wallpaperColorFile.text()) }
+            catch (e) { root.wallpaperColors = ({}) }
+        }
+        onFileChanged: reload()
+    }
     function cfgGet(k, d) {
         if (!userCfg || typeof userCfg[k] === "undefined") return d
         return userCfg[k]
@@ -53,8 +64,9 @@ Singleton {
     readonly property color border: Qt.rgba(255, 255, 255, 0.10)
 
     // ---- macOS Liquid Glass material tokens (faithful to Tahoe) ----
-    readonly property color menuBg: Qt.rgba(0.10, 0.10, 0.12, 0.95)
-    readonly property color menuBorder: Qt.rgba(255, 255, 255, 0.14)
+    // Shared material for menubar and Dock context menus.
+    readonly property color menuBg: Qt.rgba(0.10, 0.10, 0.12, 0.84)
+    readonly property color menuBorder: Qt.rgba(255, 255, 255, 0.24)
     readonly property color menuHighlight: "#315bdc"
     readonly property color popoverBg: Qt.rgba(0.10, 0.10, 0.12, 0.92)
     readonly property color ccBg: Qt.rgba(0.10, 0.10, 0.12, 0.38)
@@ -106,7 +118,13 @@ Singleton {
     property string iconStyle: cfgGet("iconStyle", "Default")
     property string iconStyleMode: cfgGet("iconStyleMode", "Always")
     property string iconTint: String(cfgGet("iconTint", "#8E8E93"))
+    property string iconTintMode: String(cfgGet("iconTintMode", "Wallpaper"))
     property string folderColor: String(cfgGet("folderColor", ""))
+    readonly property string wallpaperIconTint: {
+        const p = wallpaperColors || ({})
+        return String(p.mauve || p.blue || p.teal || "#8E8E93")
+    }
+    readonly property string activeIconTint: iconTintMode === "Wallpaper" ? wallpaperIconTint : iconTint
 
     readonly property string effectiveIconStyle: {
         if (iconStyleMode === "Auto") {
@@ -116,8 +134,13 @@ Singleton {
         return iconStyle
     }
 
-    readonly property bool iconTintActive: effectiveIconStyle === "Tinted"
+    readonly property bool iconTintActive: effectiveIconStyle === "Tinted" || effectiveIconStyle === "Clear"
     readonly property bool iconClearActive: effectiveIconStyle === "Clear"
+    readonly property real iconOpacity: {
+        if (effectiveIconStyle === "Clear") return 0.68 + liquidGlassIntensity * 0.24
+        if (effectiveIconStyle === "Tinted") return 0.84 + liquidGlassIntensity * 0.14
+        return 1.0
+    }
 
     // baked (Python-generated) monochrome icon tint, read by DockApps
     readonly property bool iconTintReady: iconTintActive

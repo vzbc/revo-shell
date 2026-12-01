@@ -90,6 +90,10 @@ ApplicationWindow {
             shotTimer.start()
             return
         }
+        // --page=<id[>sub]>: open straight on a pane (e.g. general>gen.softwareUpdate)
+        var args = Qt.application.arguments
+        for (var j = 0; j < args.length; j++)
+            if (args[j].indexOf("--page=") === 0) { openShot(args[j].substring(7)); break }
         if (!testMode)
             return
         var all = Pages.roots.slice()

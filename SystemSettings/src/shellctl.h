@@ -10,6 +10,7 @@ class ShellCtl : public QObject
     Q_OBJECT
     Q_PROPERTY(QVariantMap userCfg READ userCfg NOTIFY userCfgChanged)
     Q_PROPERTY(QVariantMap eqCfg READ eqCfg NOTIFY eqCfgChanged)
+    Q_PROPERTY(QVariantMap wallpaperPalette READ wallpaperPalette NOTIFY wallpaperPaletteChanged)
     Q_PROPERTY(QString shellDir READ shellDir CONSTANT)
 
 public:
@@ -17,6 +18,7 @@ public:
 
     QVariantMap userCfg() const { return m_user; }
     QVariantMap eqCfg() const { return m_eq; }
+    QVariantMap wallpaperPalette() const { return m_wallpaperPalette; }
     QString shellDir() const;
 
     Q_INVOKABLE QVariant uget(const QString &key, const QVariant &def = QVariant()) const;
@@ -47,16 +49,19 @@ public:
 
     static const QString userPath;
     static const QString eqPath;
+    static const QString wallpaperPalettePath;
 
 signals:
     void userCfgChanged();
     void eqCfgChanged();
+    void wallpaperPaletteChanged();
     void ipcFinished(const QString &output, int code);
     void runFinished(const QString &output, int code);
 
 private:
     void reloadUser();
     void reloadEq();
+    void reloadWallpaperPalette();
     static QVariantMap readJson(const QString &path);
     static bool writeJson(const QString &path, const QVariantMap &map, int indent);
     static QVariant mapGet(const QVariantMap &m, const QString &dotted, const QVariant &def);
@@ -64,5 +69,6 @@ private:
 
     QVariantMap m_user;
     QVariantMap m_eq;
+    QVariantMap m_wallpaperPalette;
     QFileSystemWatcher m_watcher;
 };

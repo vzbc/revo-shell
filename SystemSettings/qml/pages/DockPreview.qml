@@ -19,11 +19,18 @@ Item {
     // real macOS dock artwork, resolved through the active Icon & Widget Style
     readonly property string iconsUrl: "file://" + Shell.shellDir + "/assets/icons/"
     readonly property string iconStyle: String(Shell.uget("iconStyle", "Default"))
-    readonly property string iconTint: String(Shell.uget("iconTint", "#8E8E93"))
+    readonly property string iconTintMode: String(Shell.uget("iconTintMode", "Wallpaper"))
+    readonly property var wallpaperPalette: Shell.wallpaperPalette || ({})
+    readonly property string iconTint: iconTintMode === "Wallpaper"
+        ? String(wallpaperPalette.mauve || wallpaperPalette.blue || wallpaperPalette.teal || "#8E8E93")
+        : String(Shell.uget("iconTint", "#8E8E93"))
     readonly property string tintSlug: iconTint.replace("#", "").toLowerCase()
+    readonly property real iconOpacity: iconStyle === "Clear"
+        ? 0.68 + Number(Shell.uget("liquidGlassIntensity", 0.30)) * 0.24
+        : (iconStyle === "Tinted" ? 0.84 + Number(Shell.uget("liquidGlassIntensity", 0.30)) * 0.14 : 1.0)
 
     function srcFor(name) {
-        if (iconStyle === "Tinted" && tintSlug.length > 0)
+        if ((iconStyle === "Tinted" || iconStyle === "Clear") && tintSlug.length > 0)
             return iconsUrl + "tinted/" + tintSlug + "/" + name
         if (iconStyle === "Dark")
             return iconsUrl + "dark/" + name
@@ -147,7 +154,7 @@ Item {
                             asynchronous: true
                             mipmap: true
                             smooth: true
-                            opacity: prev.iconStyle === "Clear" ? 0.55 : 1
+                            opacity: prev.iconOpacity
                             onStatusChanged: {
                                 if (status === Image.Error && effSrc !== baseSrc)
                                     effSrc = baseSrc

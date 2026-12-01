@@ -5,7 +5,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Io
-import "../../services"
+import qs.services
 import "../common"
 
 PanelWindow {
@@ -56,7 +56,7 @@ PanelWindow {
     }
 
     // ── Downloads stack + screenshot items ──
-    property bool downloadsOpen: false
+    property bool downloadsOpen: DockApps.downloadsOpen
     property bool fanSuppressNextClick: false
     property var dlItems: []
     property var shotItems: []
@@ -66,14 +66,20 @@ PanelWindow {
     property bool shotDragging: false
     property bool shotOverTrash: false
 
-    property real fanRowH: 66
+    property real fanRowH: 68
     property real fanListH: 220
-    property real fanPadX: 14
+    property real fanPadX: 24
+    property real fanOriginX: 230
+    property real fanOriginY: 0
 
     readonly property var fanModel: root.dlItems.slice(0, 60).map(p => ({ path: p }))
 
     function refreshDownloads() {
         if (!dlScan.running) dlScan.running = true;
+    }
+
+    function setDownloadsOpen(open) {
+        DockApps.downloadsOpen = open;
     }
 
     function isThumb(p) {
@@ -88,49 +94,52 @@ PanelWindow {
         return "file-doc.svg";
     }
 
-    // ── هندسة قائمة الـDownloads: عمود مستقيم فوق أيقونة الدوك مع تمرير ──
-    // ملاحظة: pos بإحداثيات نافذة الدوك (النافذة نفسها أسفل الشاشة)،
-    // و anchor.rect يُRelativeTo نفس النافذة، فالقائمة تمتد للأساسب (y سالب).
+    // PopupWindow.anchor.rect is relative to the Dock window. Keep the stack
+    // in those local coordinates so it opens at the folder, not at screen x/y.
     function layoutDownloads() {
         const screen = Quickshell.screens[0];
-        const pos = root.dockVertical
-            ? dlSlot.mapToItem(null, dlSlot.width / 2, dlSlot.height / 2)
-            : dlSlot.mapToItem(null, dlSlot.width / 2, 14);
+        const pos = dlSlot.mapToItem(capsule, dlSlot.width / 2, dlSlot.height / 2);
         const n = Math.max(1, root.fanModel.length);
-        const w = 400;
-        const headH = 72;   // زر Open in Finder (12 + 46 + 14)
-        const padB = 14;
+        const w = Math.max(360, Math.min(540, screen.width - 16));
+        const headH = 64;
+        const padB = 18;
         const listNeed = n * root.fanRowH;
-        const visibleRows = 7;   // سبعة ملفات فقط ظاهرة (والباقي بالتمرير)
-        const maxH = Math.min(screen.height - 12, headH + visibleRows * root.fanRowH + padB);
+        const visibleRows = 7;
+        const maxH = Math.min(screen.height - 28, headH + visibleRows * root.fanRowH + padB);
         const h = Math.min(headH + listNeed + padB, maxH);
         let x, y;
         if (root.dockVertical) {
-            const side = Math.max(0, (screen.height - root.capsuleWidth) / 2);
-            x = root.dockLeft ? root.width + 8 : -w - 8;
-            y = Math.max(6 - side, Math.min(root.height + side - h - 6, Math.round(pos.y - h / 2)));
+            x = root.dockLeft ? root.width + 12 : -w - 12;
+            y = Math.round(pos.y - h / 2);
+            root.fanOriginX = root.dockLeft ? w * 0.46 : w * 0.75;
         } else {
-            const winTop = screen.height - root.height - 12;   // أعلى النافذة على الشاشة
-            x = Math.max(6, Math.min(screen.width - w - 6, Math.round(pos.x - w / 2)));
-            y = Math.max(6 - winTop, Math.round(pos.y + 6 - h));
+            x = Math.max(8, Math.min(root.width - w - 8, Math.round(pos.x - w / 2)));
+            // Keep the stack entirely above the dock capsule. Its last row
+            // should never cover the magnification/launch animation below.
+            y = Math.round(capsuleBg.y - h - 8);
+            root.fanOriginX = Math.max(180, Math.min(w - 105, Math.round(pos.x - x)));
         }
         downloadsFan.implicitWidth = w;
         downloadsFan.implicitHeight = h;
         downloadsFan.anchor.rect.x = x;
         downloadsFan.anchor.rect.y = y;
+        root.fanOriginY = pos.y - y;
         root.fanListH = Math.max(72, h - headH - padB);
         return { n: n, w: w, h: h, x: x, y: y };
     }
 
-    // ميلان القائمة: أعلى العرض لليمين وأسفله لليسار (زي فن الستاك بالماك)
+    // Spread the upper items away from the folder; the lowest item stays
+    // closest to the Dock stack icon, like DockCore's fan layout.
     function fanRowX(yInView) {
-        return -yInView * 0.25;
+        const t = Math.max(0, Math.min(1, yInView / Math.max(1, root.fanListH)));
+        return 36 * Math.sin(t * Math.PI / 2);
     }
 
     function openDownloads() {
-        ShellController.closeAll();
         const g = root.layoutDownloads();
-        root.downloadsOpen = true;
+        root.setDownloadsOpen(true);
+        // Ignore a duplicate release delivered while the PopupWindow maps.
+        root.fanSuppressNextClick = true;
         root.refreshDownloads();
         DockApps.stackState = "n=" + g.n
             + " panel=" + g.w + "x" + Math.round(g.h)
@@ -147,12 +156,7 @@ PanelWindow {
     }
 
     onDownloadsOpenChanged: {
-        DockApps.downloadsOpen = root.downloadsOpen;
-        if (root.downloadsOpen) {
-            GlobalFocusGrab.addDismissable(downloadsFan);
-        } else {
-            GlobalFocusGrab.removeDismissable(downloadsFan);
-        }
+        if (root.downloadsOpen) root.refreshDownloads();
     }
 
     onFanSuppressNextClickChanged: {
@@ -168,10 +172,11 @@ PanelWindow {
     Component.onCompleted: {
         dlScan.running = true;
         DockApps.stackOpen = function() {
-            if (root.downloadsOpen) root.downloadsOpen = false;
+            if (root.downloadsOpen) root.setDownloadsOpen(false);
             else root.openDownloads();
         };
         DockApps.iconLocalPos = root.iconLocalPos;
+        DockApps.minimizeLocalPos = root.minimizedLocalPos;
     }
 
     // local centre "x,y" of the Dock icon for a window class (genie target)
@@ -204,11 +209,21 @@ PanelWindow {
         return "";
     }
 
-    IpcHandler {
-        target: "dock"
-        function iconRect(cls: string): string {
-            return root.iconLocalPos(cls);
+    function minimizedLocalPos(index) {
+        const cfg = (Appearance.userCfg || {}).dock || ({});
+        if (cfg.minimizeIntoIcon === true) return "";
+        const i = Math.max(0, Math.floor(Number(index) || 0));
+        const span = root.slotWidth + root.minSlotExtra;
+        const start = root.minStart + i * span;
+        const axis = (root.fx(start) + root.fx(start + span)) / 2;
+        if (root.dockVertical) {
+            const cross = root.dockLeft
+                ? 14 + (root.capsuleHeight - 18) / 2
+                : root.width - 14 - (root.capsuleHeight - 18) / 2;
+            return cross + "," + axis;
         }
+        const cross = root.capsuleHeight - 14 - (root.iconBase - 8) / 2;
+        return axis + "," + cross;
     }
 
     Process {
@@ -418,14 +433,25 @@ PanelWindow {
         fishAnim.start();
     }
 
+    function updateFishCenter(position) {
+        const p = root.dockVertical ? position.y : position.x;
+        root.fishCenter = Math.max(root.barStart, Math.min(root.barEnd, p));
+    }
+
     HoverHandler {
         id: fishHover
         onPointChanged: {
             if (!fishHover.hovered) return;
-            const p = root.dockVertical ? fishHover.point.position.y : fishHover.point.position.x;
-            root.fishCenter = Math.max(root.barStart, Math.min(root.barEnd, p));
+            root.updateFishCenter(fishHover.point.position);
         }
-        onHoveredChanged: root.setFishing(fishHover.hovered)
+        onHoveredChanged: {
+            // Seed the fisheye from the actual entry point before beginning
+            // the scale animation. Otherwise it starts at the stale/default
+            // center (the first Dock icon) and visibly sweeps in one direction.
+            if (fishHover.hovered)
+                root.updateFishCenter(fishHover.point.position);
+            root.setFishing(fishHover.hovered);
+        }
     }
 
     // input only where the Dock is (platter, plus the magnified band while fishing)
@@ -505,7 +531,7 @@ PanelWindow {
             slotMenu.relativeY = -(slotMenu.height + 12);
         }
         ShellController.closeAll();
-        root.downloadsOpen = false;
+            root.setDownloadsOpen(false);
         root.menuOpen = true;
     }
 
@@ -522,10 +548,6 @@ PanelWindow {
         target: GlobalFocusGrab
         function onDismissed() {
             root.menuOpen = false;
-            if (root.downloadsOpen) {
-                root.fanSuppressNextClick = true;
-                root.downloadsOpen = false;
-            }
         }
     }
 
@@ -654,7 +676,9 @@ PanelWindow {
             id: popupGlass
             anchors.fill: parent
             radius: 14
-            alphaBoost: 0.45
+            followSetting: false
+            tint: Appearance.menuBg
+            tintAlpha: 0.76
 
             MouseArea {
                 anchors.fill: parent
@@ -803,43 +827,38 @@ PanelWindow {
                 id: fanFinderBtn
                 anchors.top: parent.top
                 anchors.topMargin: 12
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                width: 46
-                height: 46
-                radius: 23
-                color: fanFinderHover.hovered ? "#ffffff" : Qt.rgba(0.93, 0.93, 0.95, 0.95)
-                border.color: Qt.rgba(0, 0, 0, 0.14)
+                x: root.fanOriginX
+                    + (root.dockVertical && !root.dockLeft ? -36 : 36)
+                    - width / 2
+                width: 56
+                height: 56
+                radius: 28
+                color: fanFinderHover.hovered
+                    ? Qt.rgba(0.56, 0.58, 0.61, 0.84)
+                    : Qt.rgba(0.34, 0.36, 0.39, 0.72)
+                border.color: Qt.rgba(1, 1, 1, 0.35)
                 border.width: 1
 
                 HoverHandler { id: fanFinderHover }
 
                 Canvas {
                     anchors.centerIn: parent
-                    width: 19
-                    height: 19
+                    width: 30
+                    height: 30
                     onPaint: {
                         const c = getContext("2d");
                         c.reset();
-                        c.strokeStyle = "#1a1a1a";
-                        c.lineWidth = 2.2;
-                        c.lineCap = "round";
-                        c.lineJoin = "round";
+                        c.fillStyle = "#f4f4f4";
                         c.beginPath();
-                        c.moveTo(12.5, 3);
-                        c.lineTo(5.5, 3);
-                        c.quadraticCurveTo(3, 3, 3, 5.5);
-                        c.lineTo(3, 13.5);
-                        c.quadraticCurveTo(3, 16, 5.5, 16);
-                        c.lineTo(13.5, 16);
-                        c.quadraticCurveTo(16, 16, 16, 13.5);
-                        c.lineTo(16, 7);
-                        c.moveTo(6, 13);
-                        c.lineTo(13.5, 5.5);
-                        c.moveTo(8.5, 5.5);
-                        c.lineTo(13.5, 5.5);
-                        c.lineTo(13.5, 10.5);
-                        c.stroke();
+                        c.moveTo(5, 20);
+                        c.bezierCurveTo(5, 12, 10, 8, 19, 8);
+                        c.lineTo(16, 4);
+                        c.lineTo(26, 9);
+                        c.lineTo(18, 17);
+                        c.lineTo(19, 12);
+                        c.bezierCurveTo(13, 12, 10, 15, 10, 21);
+                        c.closePath();
+                        c.fill();
                     }
                 }
 
@@ -848,30 +867,38 @@ PanelWindow {
                     onClicked: {
                         dlOpener.command = ["/home/revo/.local/bin/nautilus", "--new-window", "file:///home/revo/Downloads"];
                         dlOpener.running = true;
-                        root.downloadsOpen = false;
+                        root.setDownloadsOpen(false);
                     }
                 }
             }
 
             Rectangle {
-                id: fanFinderTip
-                anchors.right: fanFinderBtn.left
-                anchors.rightMargin: 8
+                id: fanFinderLabel
+                x: fanFinderBtn.x - width - 12
                 anchors.verticalCenter: fanFinderBtn.verticalCenter
-                visible: fanFinderHover.hovered
-                width: fanFinderTipText.implicitWidth + 20
-                height: 24
-                radius: 12
-                color: Qt.rgba(0, 0, 0, 0.9)
-                border.color: Qt.rgba(255, 255, 255, 0.15)
+                width: 138
+                height: 30
+                radius: 15
+                color: Qt.rgba(0, 0, 0, 0.24)
+                border.color: Qt.rgba(1, 1, 1, 0.14)
                 border.width: 1
 
                 Text {
-                    id: fanFinderTipText
-                    anchors.centerIn: parent
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
                     text: "Open in Finder"
-                    font { family: Appearance.fontFamily; pixelSize: 11; weight: Font.Medium }
+                    font { family: Appearance.fontFamily; pixelSize: 12; weight: Font.Medium }
                     color: "#ffffff"
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        dlOpener.command = ["/home/revo/.local/bin/nautilus", "--new-window", "file:///home/revo/Downloads"];
+                        dlOpener.running = true;
+                        root.setDownloadsOpen(false);
+                    }
                 }
             }
 
@@ -884,7 +911,7 @@ PanelWindow {
                 anchors.left: parent.left
                 anchors.leftMargin: root.fanPadX
                 anchors.right: parent.right
-                anchors.rightMargin: root.fanPadX
+                anchors.rightMargin: root.fanPadX + 18
                 contentWidth: width
                 contentHeight: fanCol.implicitHeight
                 clip: true
@@ -905,15 +932,20 @@ PanelWindow {
                             required property var modelData
                             width: fanCol.width
                             height: root.fanRowH
-                            x: root.fanRowX(fanItem.y - fanFlick.contentY)
+                            x: 0
+                            readonly property real fanSpread:
+                                36 - root.fanRowX(fanItem.y - fanFlick.contentY)
 
                             // ── انميشن الظهور: يطلع من الدوك بالتتابع (الأسفل أولاً) ──
                             property real appearT: root.downloadsOpen ? 1 : 0
                             opacity: Math.min(1, fanItem.appearT * 2.5)
                             transform: [
                                 Translate {
-                                    x: (1 - fanItem.appearT) * 30
-                                    y: (1 - fanItem.appearT) * 80
+                                    x: (1 - fanItem.appearT)
+                                        * (root.fanOriginX - fanFlick.x - fanIcon.x - fanIcon.width / 2)
+                                    y: (1 - fanItem.appearT)
+                                        * (root.fanOriginY - fanFlick.y
+                                            - (fanItem.y - fanFlick.contentY) - fanItem.height / 2)
                                 },
                                 Scale {
                                     origin.x: fanItem.width / 2
@@ -935,22 +967,36 @@ PanelWindow {
 
                             HoverHandler { id: rowHover }
 
+                            Image {
+                                anchors.centerIn: fanIcon
+                                width: fanIcon.width + 24
+                                height: fanIcon.height + 24
+                                source: DockApps.iconsDir + "downloads/macos27/stackitemshadow.png"
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.48
+                                asynchronous: true
+                            }
+
                             Rectangle {
                                 id: fanIcon
                                 readonly property bool thumbBg: root.isThumb(fanItem.modelData.path)
-                                anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 46
-                                height: 46
-                                radius: 10
+                            x: root.dockVertical
+                                    ? (root.dockLeft
+                                        ? root.fanOriginX - fanFlick.x - width / 2 + fanItem.fanSpread
+                                        : root.fanOriginX - fanFlick.x - width / 2 - fanItem.fanSpread)
+                                    : root.fanOriginX - fanFlick.x - width / 2 + fanItem.fanSpread
+                                width: 58
+                                height: 64
+                                radius: 8
                                 color: fanIcon.thumbBg ? "#1c1c1e" : "transparent"
-                                border.color: Qt.rgba(0, 0, 0, 0.18)
+                                border.color: Qt.rgba(1, 1, 1, 0.18)
                                 border.width: fanIcon.thumbBg ? 1 : 0
                                 clip: true
 
                                 Image {
                                     anchors.fill: parent
-                                    anchors.margins: fanIcon.thumbBg ? 2 : 4
+                                    anchors.margins: fanIcon.thumbBg ? 2 : 0
                                     source: fanIcon.thumbBg
                                         ? "file://" + encodeURI(fanItem.modelData.path)
                                         : DockApps.iconSource(root.dlIconFor(fanItem.modelData.path))
@@ -968,8 +1014,9 @@ PanelWindow {
                                 height: 26
                                 width: Math.min(fanPillText.implicitWidth + 20, fanCol.width - 160)
                                 radius: 13
-                                color: rowHover.hovered ? "#ffffff" : Qt.rgba(0.93, 0.93, 0.95, 0.95)
-                                border.color: Qt.rgba(0, 0, 0, 0.12)
+                                color: rowHover.hovered ? Qt.rgba(0.70, 0.80, 0.94, 0.32)
+                                    : Qt.rgba(0.08, 0.09, 0.11, 0.62)
+                                border.color: Qt.rgba(1, 1, 1, 0.14)
                                 border.width: 1
 
                                 Text {
@@ -980,7 +1027,7 @@ PanelWindow {
                                     elide: Text.ElideRight
                                     text: fanItem.modelData.path.split("/").pop()
                                     font { family: Appearance.fontFamily; pixelSize: 11; weight: Font.Medium }
-                                    color: "#1a1a1a"
+                                    color: "#ffffff"
                                 }
                             }
 
@@ -989,7 +1036,7 @@ PanelWindow {
                                 onClicked: {
                                     dlOpener.command = ["/usr/bin/xdg-open", fanItem.modelData.path];
                                     dlOpener.running = true;
-                                    root.downloadsOpen = false;
+                                    root.setDownloadsOpen(false);
                                 }
                             }
                         }
@@ -1281,10 +1328,9 @@ PanelWindow {
                     mipmap: true
                     smooth: true
 
-                    // Icon & widget style (macOS Tahoe):
-                    //   Clear  -> translucent liquid-glass icons
-                    //   Tinted -> single-colour icons (baked into icons/tinted/)
-                    opacity: Appearance.iconClearActive ? 0.55 : 1
+                    // Clear and Tinted share the wallpaper-derived glass tint;
+                    // Liquid Glass intensity controls how much artwork shows through.
+                    opacity: Appearance.iconOpacity
 
                     Rectangle {
                         id: runningDot
@@ -1608,12 +1654,14 @@ PanelWindow {
                     anchors.rightMargin: root.dockVertical && !root.dockLeft ? root.dockIconPad : 0
                     width: root.iconBase * parent.magLen / root.slotWidth
                     height: root.iconBase * parent.magLen / root.slotWidth
-                    source: DockApps.folderSource()
+                    source: (root.downloadsOpen || fanStage.t > 0.01)
+                        ? DockApps.iconsDir + "downloads/macos27/s-pileArrow2@2x.png"
+                        : DockApps.folderSource()
                     asynchronous: true
                     mipmap: true
                     smooth: true
 
-                    opacity: Appearance.iconClearActive ? 0.55 : 1
+                    opacity: Appearance.iconOpacity
                 }
 
                 HoverHandler {
@@ -1632,7 +1680,7 @@ PanelWindow {
                             return;
                         }
                         if (root.downloadsOpen) {
-                            root.downloadsOpen = false;
+                            root.setDownloadsOpen(false);
                             return;
                         }
                         root.openDownloads();

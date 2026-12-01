@@ -62,6 +62,11 @@ Item {
         visible: !root.customReady
         sourceSize.width: root.size * 2
         sourceSize.height: root.size * 2
+        layer.enabled: Theme.iconTintActive
+        layer.effect: MultiEffect {
+            colorization: Theme.iconTintAmount
+            colorizationColor: Theme.iconTint
+        }
     }
 
     MouseArea {

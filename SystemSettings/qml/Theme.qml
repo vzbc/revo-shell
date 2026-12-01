@@ -13,6 +13,30 @@ QtObject {
 
     readonly property bool dark: cfgVal("darkMode", false) === true
 
+    // Keep app-icon tint in sync with the wallpaper palette used by Quickshell.
+    readonly property string iconStyle: cfgVal("iconStyle", "Default")
+    readonly property string iconStyleMode: cfgVal("iconStyleMode", "Always")
+    readonly property string iconTintMode: cfgVal("iconTintMode", "Wallpaper")
+    readonly property var wallpaperColors: Shell ? Shell.wallpaperPalette : ({})
+    readonly property color wallpaperIconTint: {
+        var p = wallpaperColors || ({})
+        return p.mauve || p.blue || p.teal || "#8E8E93"
+    }
+    readonly property color iconTint: iconTintMode === "Wallpaper"
+        ? wallpaperIconTint : cfgVal("iconTint", "#8E8E93")
+    readonly property string effectiveIconStyle: {
+        if (iconStyleMode === "Auto") {
+            if (iconStyle === "Dark") return dark ? "Dark" : "Default"
+            if (iconStyle === "Clear") return "Clear"
+        }
+        return iconStyle
+    }
+    readonly property bool iconTintActive: effectiveIconStyle === "Tinted"
+                                  || effectiveIconStyle === "Clear"
+    readonly property real iconTintAmount: effectiveIconStyle === "Clear"
+        ? 0.58 + glassTint * 0.20
+        : (effectiveIconStyle === "Tinted" ? 0.92 + glassTint * 0.08 : 0)
+
     readonly property color accent: cfgVal("accentColor", "#0A84FF")
     readonly property color accentPressed: Qt.darker(accent, 1.15)
     readonly property color link: cfgVal("highlightColor", "#0A6CFF")
@@ -143,7 +167,7 @@ QtObject {
         if (name.length === 0)
             return ""
         var n = name
-        if (dark && name.indexOf("sb_") === 0)
+        if ((dark || effectiveIconStyle === "Dark") && name.indexOf("sb_") === 0)
             n = name + "_dk"
         if (px === undefined)
             px = iconSize

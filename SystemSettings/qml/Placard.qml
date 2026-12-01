@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 Rectangle {
     id: header
@@ -38,6 +39,11 @@ Rectangle {
             height: 64
             anchors.horizontalCenter: parent.horizontalCenter
             mipmap: true
+            layer.enabled: Theme.iconTintActive
+            layer.effect: MultiEffect {
+                colorization: Theme.iconTintAmount
+                colorizationColor: Theme.iconTint
+            }
         }
 
         Item {

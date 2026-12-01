@@ -6,6 +6,7 @@
 #include <QQmlContext>
 #include <QQmlComponent>
 #include <QDir>
+#include <QIcon>
 #include "sysinfo.h"
 #include "shellctl.h"
 
@@ -14,6 +15,7 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
 
     QGuiApplication::setApplicationName(QStringLiteral("System Settings"));
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/systemsettings-app.png")));
     QGuiApplication::setOrganizationName(QStringLiteral("macOS"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 

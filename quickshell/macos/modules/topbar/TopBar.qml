@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.VectorImage
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -29,6 +30,37 @@ PanelWindow {
     property bool appleOpen: false
     property bool wifiOpen: false
     property bool batteryOpen: false
+    property var photosSettings: ({})
+    readonly property string photosBackend: Quickshell.env("HOME") + "/.config/quickshell/macos/apps/backend/target/release/macos-apps"
+    readonly property string photosSettingsPath: {
+        const xdg = Quickshell.env("XDG_CONFIG_HOME")
+        const base = xdg.length > 0 ? xdg : Quickshell.env("HOME") + "/.config"
+        return base + "/macos-apps/photos.json"
+    }
+
+    FileView {
+        id: photosSettingsFile
+        path: root.photosSettingsPath
+        watchChanges: true
+        onLoaded: {
+            try { root.photosSettings = JSON.parse(text()) }
+            catch (e) { root.photosSettings = ({}) }
+        }
+        onFileChanged: reload()
+    }
+
+    Process {
+        id: photosSettingsLoader
+        command: [root.photosBackend, "photos", "settings-load"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.photosSettings = JSON.parse(text) }
+                catch (e) { root.photosSettings = ({}) }
+            }
+        }
+        stderr: StdioCollector { onStreamFinished: if (text.length > 0) console.warn("Photos settings:", text.trim()) }
+    }
 
     // 10-step battery icon set (battery-000 .. battery-100, +charging)
     function batteryIconSrc() {
@@ -78,6 +110,9 @@ PanelWindow {
         "chrome": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
         "chromium": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
         "brave": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
+        // Reconstructed Quickshell apps
+        "com.apple.photos": ["file", "edit", "image", "view", "window", "help"],
+        "photos": ["file", "edit", "image", "view", "window", "help"],
         "vivaldi": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
         "safari": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
         "epiphany": ["file", "edit", "view", "history", "bookmarks", "window", "help"],
@@ -185,6 +220,57 @@ PanelWindow {
         root.run("mkdir -p \"" + e + "\"; xdg-open \"" + e + "\"");
     }
 
+    function menuSymbol(label) {
+        const s = String(label || "").toLowerCase();
+        if (s.includes("new finder window") || s.includes("new window")) return "macwindow.badge.plus";
+        if (s.includes("new folder")) return "folder.badge.plus";
+        if (s.includes("smart folder")) return "folder.badge.gearshape";
+        if (s === "new tab" || s.includes("new file")) return "plus";
+        if (s.includes("open with")) return "square.on.square";
+        if (s.includes("recent") || s.includes("history")) return "clock";
+        if (s === "open" || s.startsWith("open ")) return "folder";
+        if (s.includes("close")) return "xmark";
+        if (s.includes("hide")) return "eye.slash";
+        if (s.includes("show original")) return "arrow.uturn.backward";
+        if (s.includes("sidebar")) return "sidebar.left";
+        if (s.includes("show")) return "eye";
+        if (s.includes("get info") || s.includes("properties")) return "info.circle";
+        if (s.includes("rename")) return "pencil";
+        if (s.includes("compress") || s.includes("archive")) return "archivebox";
+        if (s.includes("duplicate") || s === "copy") return "square.on.square";
+        if (s.includes("alias") || s.includes("link")) return "link";
+        if (s.includes("quick look") || s.includes("preview")) return "eye";
+        if (s.includes("print")) return "printer";
+        if (s.includes("share") || s.includes("export")) return "square.and.arrow.up";
+        if (s.includes("save") || s.includes("download")) return s.includes("download") ? "arrow.down.circle" : "square.and.arrow.down";
+        if (s.includes("manage shared")) return "person.2";
+        if (s.includes("trash") || s === "delete") return "trash";
+        if (s === "eject") return "eject";
+        if (s === "tags…" || s === "tags...") return "tag";
+        if (s.includes("find") || s.includes("search")) return "magnifyingglass";
+        if (s.includes("zoom")) return "magnifyingglass";
+        if (s.includes("back") || s.includes("previous")) return "arrow.backward";
+        if (s.includes("forward") || s.includes("next")) return "arrow.forward";
+        if (s.includes("home") || s.includes("computer")) return "house";
+        if (s.includes("history") || s.includes("recent")) return "clock";
+        if (s.includes("as list") || s.includes("list view")) return "list.bullet";
+        if (s.includes("as icons") || s.includes("icon view")) return "square.grid.2x2";
+        if (s.includes("column")) return "line.3.horizontal";
+        if (s.includes("window")) return "macwindow";
+        if (s.includes("settings") || s.includes("preferences")) return "gearshape";
+        if (s.includes("quit") || s.includes("shut down")) return "power";
+        if (s.includes("help") || s.includes("question")) return "questionmark.circle";
+        if (s === "undo" || s.includes("revert")) return "arrow.uturn.backward";
+        if (s === "redo") return "arrow.uturn.forward";
+        if (s === "cut") return "scissors";
+        if (s === "paste") return "clipboard";
+        if (s.includes("select all")) return "checkmark";
+        if (s.includes("spelling") || s.includes("grammar")) return "character.book.closed";
+        if (s.includes("emoji") || s.includes("symbols")) return "face.smiling";
+        if (s.includes("folder")) return "folder";
+        return "";
+    }
+
     function menuItems(name) {
         const aid = ToplevelManager.activeToplevel?.appId ?? "";
         const al = aid.toLowerCase();
@@ -192,13 +278,14 @@ PanelWindow {
         const tl = ToplevelManager.activeToplevel;
 
         // Detect app type
-        const isFinder = al.includes("finder");
+        const isFinder = !al || al.includes("finder");
         const isBrowser = al.includes("firefox") || al.includes("chrome") || al.includes("chromium") || al.includes("brave") || al.includes("vivaldi") || al.includes("safari") || al.includes("epiphany") || al.includes("waterfox");
         const isTerminal = al.includes("kitty") || al.includes("alacritty") || al.includes("foot") || al.includes("wezterm") || al.includes("ghostty") || al.includes("terminal") || al.includes("konsole") || al.includes("opencode");
         const isEditor = al.includes("code") || al.includes("vim") || al.includes("emacs") || al.includes("nano") || al.includes("gedit") || al.includes("kate") || al.includes("sublime") || al.includes("notepadqq") || al.includes("opencode");
         const isFiles = al.includes("nautilus") || al.includes("thunar") || al.includes("dolphin") || al.includes("pcmanfm") || al.includes("nemo") || al.includes("files");
         const isMedia = al.includes("vlc") || al.includes("mpv") || al.includes("celluloid") || al.includes("totem") || al.includes("rhythmbox") || al.includes("audacious");
         const isSettings = al.includes("settings") || al.includes("preferences") || al.includes("control");
+        const isPhotos = al.includes("com.apple.photos") || al === "photos";
         const isGeneric = !isFinder && !isBrowser && !isTerminal && !isEditor && !isFiles && !isMedia && !isSettings;
 
         if (name === "file") {
@@ -206,22 +293,35 @@ PanelWindow {
                 return [
                     { label: "New Finder Window", sub: "\u2318N", onClick: () => root.run("xdg-open ~") },
                     { label: "New Folder", sub: "\u21e7\u2318N", onClick: () => root.run("mkdir -p ~/\"New Folder\" && xdg-open ~/\"New Folder\"") },
+                    { label: "New Folder with “Xcode”", onClick: () => {} },
                     { label: "New Smart Folder", onClick: () => {} },
                     { label: "New Tab", sub: "\u2318T", onClick: () => root.sendCombo(["logo"], "t") },
                     { sep: true },
                     { label: "Open", sub: "\u2318O", onClick: () => root.sendCombo(["logo"], "o") },
-                    { label: "Open With\u2026", sub: "", onClick: () => root.sendCombo(["logo", "alt"], "o") },
+                    { label: "Open With", sub: "›", onClick: () => {}, enabled: false },
                     { label: "Close Window", sub: "\u2318W", onClick: () => { if (tl && typeof tl.close === "function") tl.close(); } },
+                    { sep: true },
                     { label: "Get Info", sub: "\u2318I", onClick: () => root.sendCombo(["logo"], "i") },
-                    { sep: true },
+                    { label: "Rename", onClick: () => root.sendCombo(["logo"], "Return") },
                     { label: "Compress", onClick: () => root.sendCombo(["logo", "alt"], "c") },
-                    { sep: true },
                     { label: "Duplicate", sub: "\u2318D", onClick: () => root.sendCombo(["logo"], "d") },
                     { label: "Make Alias", sub: "\u2318M", onClick: () => root.sendCombo(["logo", "m"]) },
                     { label: "Quick Look", sub: "Space", onClick: () => root.sendCombo([], "space") },
-                    { label: "Print\u2026", sub: "\u2318P", onClick: () => root.sendCombo(["logo"], "p") },
+                    { label: "Print", sub: "\u2318P", onClick: () => {}, enabled: false },
                     { sep: true },
-                    { label: "Move to Trash", sub: "\u2318\u232b", onClick: () => root.sendCombo(["logo"], "Delete") }
+                    { label: "Share…", onClick: () => {} },
+                    { label: "Manage Shared File…", onClick: () => {}, enabled: false },
+                    { label: "Show Original", sub: "\u2318R", onClick: () => {}, enabled: false },
+                    { sep: true },
+                    { label: "Add to Sidebar", sub: "\u2303\u2318T", onClick: () => {} },
+                    { sep: true },
+                    { label: "Move to Trash", sub: "\u2318\u232b", onClick: () => {} },
+                    { label: "Eject", sub: "\u2318E", onClick: () => {}, enabled: false },
+                    { sep: true },
+                    { label: "", tags: ["#ff5f57", "#ff9f0a", "#ffd60a", "#30d158", "#0a84ff", "#bf5af2", "#a1a1a6"] },
+                    { label: "Tags…", onClick: () => {} },
+                    { sep: true },
+                    { label: "Find", sub: "\u2318F", onClick: () => root.sendCombo(["logo"], "f") }
                 ];
             }
             if (isBrowser) {
@@ -388,6 +488,17 @@ PanelWindow {
         }
 
         if (name === "view") {
+            if (isPhotos) {
+                return [
+                    { label: "Show Sidebar", sub: "⌃⌘S", checked: root.photosSettings.showSidebar !== false, onClick: () => root.run("\"" + root.photosBackend + "\" photos settings-toggle showSidebar") },
+                    { label: "Zoom", sub: "Z", onClick: () => root.sendCombo([], "z") },
+                    { label: "Zoom In", sub: "⌘+", onClick: () => root.sendCombo(["logo"], "plus") },
+                    { label: "Zoom Out", sub: "⌘-", onClick: () => root.sendCombo(["logo"], "minus") },
+                    { sep: true },
+                    { label: "Always Show Toolbar and Sidebar in Full Screen", checked: root.photosSettings.alwaysShowToolbar === true, onClick: () => root.run("\"" + root.photosBackend + "\" photos settings-toggle alwaysShowToolbar") },
+                    { label: "Enter Full Screen", sub: "⌃⌘F", onClick: () => root.sendCombo(["ctrl", "logo"], "f") }
+                ];
+            }
             if (isFinder || isFiles) {
                 return [
                     { label: "as Icons", sub: "\u23181", onClick: () => root.sendCombo(["logo"], "1"), checked: true },
@@ -440,6 +551,14 @@ PanelWindow {
             return [
                 { label: "Show Toolbar", sub: "\u2325\u2318T", onClick: () => root.sendCombo(["logo", "alt"], "t") },
                 { label: "Toggle Full Screen", sub: "\u21e7\u2318F", onClick: () => { if (tl) tl.fullscreen = !tl.fullscreen; } }
+            ];
+        }
+
+        if (name === "image" && isPhotos) {
+            return [
+                { label: "Open/Close Viewer", sub: "Space", onClick: () => root.sendCombo([], "space") },
+                { label: "Show/Hide Edit Tools", sub: "Return", onClick: () => root.sendCombo([], "Return") },
+                { label: "Favourite Photo", sub: ".", onClick: () => root.sendCombo([], "period") }
             ];
         }
 
@@ -1005,6 +1124,7 @@ PanelWindow {
         property string label: ""
         property string sub: ""
         property bool checked: false
+        property bool enabled: true
         property var onClick: null
         Layout.fillWidth: true
         Layout.preferredHeight: 28
@@ -1015,7 +1135,7 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
             text: pit.label
             font { family: Appearance.fontFamily; pixelSize: 13 }
-            color: root.barFg
+            color: pit.enabled ? root.barFg : Qt.rgba(1, 1, 1, 0.34)
         }
         Text {
             visible: !pit.checked
@@ -1023,7 +1143,7 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
             text: pit.sub
             font { family: Appearance.fontFamily; pixelSize: 12 }
-            color: root.barFgDim
+            color: pit.enabled ? root.barFgDim : Qt.rgba(1, 1, 1, 0.24)
         }
         Text {
             visible: pit.checked
@@ -1034,7 +1154,7 @@ PanelWindow {
             color: root.barFg
         }
         MouseArea {
-            anchors.fill: parent; hoverEnabled: true
+            anchors.fill: parent; hoverEnabled: true; enabled: pit.enabled
             onEntered: pit.color = Appearance.menuHighlight
             onExited: pit.color = "transparent"
             onClicked: { if (pit.onClick) pit.onClick(); }
@@ -1361,6 +1481,34 @@ PanelWindow {
             }
         }
 
+        // ---- Siri (the user's own icon, where macOS puts the Siri button): opens Siri in type mode ----
+        Item {
+            id: siriItem
+            visible: Appearance.menubarSiri !== false
+            Layout.preferredWidth: 30; Layout.preferredHeight: parent.height
+            Rectangle { id: siriBg; anchors.fill: parent; radius: 5; color: "transparent" }
+            Image {
+                id: siriGlyph
+                anchors.centerIn: parent; width: 24; height: 24
+                source: Qt.resolvedUrl(Quickshell.shellDir + "/media/icons/siri-glyph.png")
+                sourceSize: Qt.size(68, 68); smooth: true; mipmap: true
+                visible: false
+            }
+            MultiEffect {                       // tint the white glyph with the bar's foreground colour
+                anchors.fill: siriGlyph; source: siriGlyph
+                colorization: 1.0; colorizationColor: root.barFg; brightness: 1.0
+            }
+            Process {                           // the Siri module's IPC: toggle = open(false) = type to Siri
+                id: siriTypeProc
+                command: ["quickshell", "-p", Quickshell.shellDir + "/shell.qml", "ipc", "call", "siri", "toggle"]
+            }
+            MouseArea {
+                anchors.fill: parent; hoverEnabled: true
+                onEntered: siriBg.color = root.barHover; onExited: siriBg.color = "transparent"
+                onClicked: { root.closeAllMenus(); siriTypeProc.running = true }
+            }
+        }
+
         // ---- Clock (rightmost) ----
         Text {
             Layout.preferredWidth: clockMetrics.width + 12; Layout.preferredHeight: parent.height
@@ -1422,7 +1570,7 @@ PanelWindow {
 
         Rectangle {
             anchors.fill: parent; radius: 12
-            color: Qt.rgba(0.18, 0.18, 0.22, 0.45)
+            color: Appearance.menuBg
             border.color: Appearance.menuBorder; border.width: 1
 
             ColumnLayout {
@@ -1582,7 +1730,7 @@ PanelWindow {
         implicitWidth: 280; implicitHeight: 340; visible: root.wifiOpen; color: "transparent"
         Rectangle {
             anchors.fill: parent; radius: 12
-            color: Qt.rgba(0.18, 0.18, 0.22, 0.45)
+            color: Appearance.menuBg
             border.color: Appearance.menuBorder; border.width: 1
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 10; spacing: 2
@@ -1715,7 +1863,7 @@ PanelWindow {
         }
         Rectangle {
             anchors.fill: parent; radius: 12
-            color: Qt.rgba(0.18, 0.18, 0.22, 0.45)
+            color: Appearance.menuBg
             border.color: Appearance.menuBorder; border.width: 1
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 10; spacing: 2
@@ -1819,7 +1967,7 @@ PanelWindow {
         implicitWidth: 232; implicitHeight: 370; visible: root.appleOpen; color: "transparent"
         Rectangle {
             anchors.fill: parent; radius: 12; 
-            color: Qt.rgba(0.18, 0.18, 0.22, 0.45) // خلفية شفافة
+            color: Appearance.menuBg
             border.color: Appearance.menuBorder; border.width: 1
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 5; spacing: 1
@@ -1877,10 +2025,15 @@ PanelWindow {
         id: menuPopup
         parentWindow: root; screen: Quickshell.screens[0]
         implicitWidth: 280; visible: root.openMenu !== ""; color: "transparent"
-        implicitHeight: Math.min(600, (root.menuItems(root.openMenu).length * 29) + 24)
+        implicitHeight: {
+            const items = root.menuItems(root.openMenu);
+            let h = 16;
+            for (let i = 0; i < items.length; i++) h += items[i].sep ? 8 : 25;
+            return Math.min(700, h);
+        }
         Rectangle {
             anchors.fill: parent; radius: 12; 
-            color: Qt.rgba(0.18, 0.18, 0.22, 0.45) // خلفية شفافة
+            color: Appearance.menuBg
             border.color: Appearance.menuBorder; border.width: 1
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 6; spacing: 1
@@ -1889,36 +2042,68 @@ PanelWindow {
                     model: root.menuItems(root.openMenu)
                     delegate: Item {
                         Layout.fillWidth: true
-                        implicitHeight: modelData.sep ? 9 : 28
+                        implicitHeight: modelData.sep ? 8 : 25
                         Rectangle {
                             visible: modelData.sep === true
                             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                            height: 1; color: Qt.rgba(1, 1, 1, 0.12)
+                            height: 1; color: Qt.rgba(1, 1, 1, 0.18)
+                        }
+                        Row {
+                            visible: modelData.sep !== true && modelData.tags !== undefined
+                            anchors.left: parent.left; anchors.leftMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 9
+                            Repeater {
+                                model: modelData.tags || []
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    width: 14; height: 14; radius: 7
+                                    color: modelData
+                                    border.width: 0.5; border.color: Qt.rgba(1, 1, 1, 0.34)
+                                }
+                            }
+                        }
+                        VectorImage {
+                            readonly property string symbolName: root.menuSymbol(modelData.label)
+                            visible: modelData.sep !== true && modelData.tags === undefined && symbolName.length > 0
+                            width: 15; height: 15
+                            anchors.left: parent.left; anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            preferredRendererType: VectorImage.CurveRenderer
+                            source: visible ? Qt.resolvedUrl(Quickshell.shellDir + "/media/icons/sf-menu/" + symbolName + ".svg") : ""
+                            opacity: modelData.enabled === false ? 0.48 : 0.9
                         }
                         Rectangle {
-                            visible: modelData.sep !== true
+                            visible: modelData.sep !== true && modelData.tags === undefined
                             anchors.fill: parent; radius: 6
                             color: mArea.containsMouse ? Appearance.menuHighlight : "transparent"
                         }
                         Text {
                             visible: modelData.sep !== true
-                            anchors.left: parent.left; anchors.leftMargin: 10
+                            anchors.left: parent.left; anchors.leftMargin: 30
                             width: parent.width - 90
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label || ""
                             font { family: Appearance.fontFamily; pixelSize: 13 }
-                            color: root.barFg; elide: Text.ElideRight
+                            color: modelData.enabled === false ? Qt.rgba(1, 1, 1, 0.48) : root.barFg; elide: Text.ElideRight
+                        }
+                        Text {
+                            visible: modelData.sep !== true && modelData.checked === true
+                            anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                            text: "✓"
+                            font { family: Appearance.fontFamily; pixelSize: 13 }
+                            color: root.barFg
                         }
                         Text {
                             visible: modelData.sep !== true && !!modelData.sub
                             anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                             text: modelData.sub || ""
                             font { family: Appearance.fontFamily; pixelSize: 12 }
-                            color: root.barFgDim
+                            color: modelData.enabled === false ? Qt.rgba(1, 1, 1, 0.38) : root.barFgDim
                         }
                         MouseArea {
                             id: mArea
-                            visible: !modelData.sep
+                            visible: !modelData.sep && modelData.enabled !== false && modelData.tags === undefined
                             anchors.fill: parent; hoverEnabled: true
                             onClicked: { if (modelData.onClick) modelData.onClick(); root.closeAllMenus(); }
                         }

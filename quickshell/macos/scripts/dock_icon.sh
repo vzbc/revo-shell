@@ -48,6 +48,7 @@ map_mac() {
         steam|steampipe|comvalvesoftwaresteam) echo "steam"; return 0 ;;
         telegramdesktop|telegram) echo "org.telegram.desktop"; return 0 ;;
         blender) echo "blender"; return 0 ;;
+        helium|heliumbrowser) echo "helium-browser"; return 0 ;;
         *zen*) echo "zen-browser"; return 0 ;;
         code|codium|codeoss|vscodium|visualstudiocodeoss) echo "code"; return 0 ;;
         visualstudio*|zed) echo "Xcode"; return 0 ;;

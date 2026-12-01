@@ -42,8 +42,9 @@ Column {
     ColorDialog {
         id: tintDlg
         title: "Icon, widget and folder colour"
-        selectedColor: String(ucfg("iconTint", "#8E8E93"))
+        selectedColor: page.effectiveIconTint
         onAccepted: {
+            Shell.uset("iconTintMode", "Custom")
             Shell.uset("iconTint", hexOf(selectedColor))
             rev++
         }
@@ -70,16 +71,26 @@ Column {
         return Math.max(0, Math.min(1, v))
     }
     readonly property string iconStyle: { rev; return String(ucfg("iconStyle", "Default")) }
+    readonly property string iconTintMode: { rev; return String(ucfg("iconTintMode", "Wallpaper")) }
+    readonly property string wallpaperIconTint: {
+        rev
+        var p = Shell.wallpaperPalette || ({})
+        return String(p.mauve || p.blue || p.teal || "#8E8E93")
+    }
+    readonly property string effectiveIconTint: iconTintMode === "Wallpaper"
+        ? wallpaperIconTint : String(ucfg("iconTint", "#8E8E93"))
+    readonly property color effectiveIconColor: effectiveIconTint
+    readonly property bool iconUsesTint: iconStyle === "Clear" || iconStyle === "Tinted"
+    readonly property real iconOpacity: iconStyle === "Clear"
+        ? 0.68 + liquidGlassIntensity * 0.24
+        : (iconStyle === "Tinted" ? 0.84 + liquidGlassIntensity * 0.14 : 1.0)
 
     // shell artwork for the Icon & Widget Style thumbnails
     readonly property string qsIcons: "file://" + Shell.shellDir + "/assets/icons/"
-    readonly property string weatherTintSlug: {
-        rev
-        return String(ucfg("iconTint", "#8E8E93")).replace("#", "").toLowerCase()
-    }
+    readonly property string weatherTintSlug: effectiveIconTint.replace("#", "").toLowerCase()
 
     function weatherSrc(style) {
-        if (style === "Tinted" && weatherTintSlug.length > 0)
+        if ((style === "Tinted" || style === "Clear") && weatherTintSlug.length > 0)
             return qsIcons + "tinted/" + weatherTintSlug + "/Weather.png"
         if (style === "Dark")
             return qsIcons + "dark/Weather.png"
@@ -688,8 +699,8 @@ Column {
                 width: Math.max(140, lgBox.width - 276)
                 wrapMode: Text.WordWrap
                 text: page.liquidGlass === "Tinted"
-                      ? "Tinted: Liquid Glass surfaces take on your accent colour."
-                      : "Clear: the default Liquid Glass material. Drag the slider to change how solid the glass is."
+                      ? "Tinted icons and glass use your wallpaper colour. Drag the slider to strengthen the tint."
+                      : "Clear icons use a subtle wallpaper tint. Drag the slider to adjust their glass translucency."
                 font { family: Theme.fontText; pixelSize: 12 }
                 color: Theme.textSecondary
             }
@@ -788,8 +799,8 @@ Column {
                     model: [
                         { label: "Default", hint: "Original icon artwork." },
                         { label: "Dark", hint: "Dark icon backgrounds." },
-                        { label: "Clear", hint: "Translucent liquid-glass icons." },
-                        { label: "Tinted", hint: "Icons use one colour." }
+                        { label: "Clear", hint: "Wallpaper-tinted glass icons." },
+                        { label: "Tinted", hint: "Stronger wallpaper tint." }
                     ]
 
                     delegate: Item {
@@ -812,12 +823,14 @@ Column {
                                    : st.modelData.label === "Dark"
                                    ? (Theme.dark ? "#2c2c2e" : "#1c1c1e")
                                    : st.modelData.label === "Clear"
-                                   ? Qt.rgba(Theme.dark ? 1 : 0, Theme.dark ? 1 : 0, Theme.dark ? 1 : 0, 0.14)
-                                   : (String(ucfg("iconTint", "#8E8E93")))
+                                   ? Qt.rgba(page.effectiveIconColor.r, page.effectiveIconColor.g,
+                                             page.effectiveIconColor.b, 0.25)
+                                   : page.effectiveIconTint
                             border.width: page.iconStyle === st.modelData.label ? 3 : 1
                             border.color: page.iconStyle === st.modelData.label ? Theme.accent
                                           : Qt.rgba(1, 1, 1, Theme.dark ? 0.22 : 0.45)
-                            opacity: st.modelData.label === "Clear" ? 0.9 : 1
+                            opacity: (st.modelData.label === "Clear" || st.modelData.label === "Tinted")
+                                     ? page.iconOpacity : 1
 
                             // same artwork in every style: the Weather icon,
                             // rendered the way the chosen style renders it
@@ -832,7 +845,8 @@ Column {
                                 asynchronous: true
                                 smooth: true
                                 mipmap: true
-                                opacity: st.modelData.label === "Clear" ? 0.55 : 1
+                                opacity: (st.modelData.label === "Clear" || st.modelData.label === "Tinted")
+                                         ? page.iconOpacity : 1
                                 onStatusChanged: {
                                     if (status === Image.Error && effSrc !== baseSrc)
                                         effSrc = baseSrc
@@ -875,22 +889,32 @@ Column {
         }
         DetailRow {
             separator: true
-            visible: page.iconStyle === "Tinted"
-            title: "Icon, widget and folder colour"
+            visible: page.iconUsesTint
+            title: "Icon tint source"
+            value: page.iconTintMode
+            pickerOptions: ["Wallpaper", "Custom"]
+            onPicked: (v) => { Shell.uset("iconTintMode", v); rev++ }
+        }
+        DetailRow {
+            separator: true
+            visible: page.iconUsesTint && page.iconTintMode === "Custom"
+            title: "Custom icon and widget tint"
             value: String(ucfg("iconTint", "#8E8E93"))
             pickerOptions: ["#8E8E93", "#0A6CFF", "#A550DE", "#F43EA5", "#F56300",
-                            "#FFCC00", "#62BA46", "#FF3B30", "#315BDC", "Custom Colour\u2026"]
+                            "#FFCC00", "#62BA46", "#FF3B30", "#315BDC", "Custom Colour…"]
             onPicked: (v) => {
                 if (v.indexOf("Custom") === 0)
                     tintDlg.open()
-                else
+                else {
+                    Shell.uset("iconTintMode", "Custom")
                     Shell.uset("iconTint", v)
+                }
                 rev++
             }
         }
         DetailRow {
             separator: true
-            visible: page.iconStyle !== "Tinted"
+            visible: !page.iconUsesTint
             title: "Folder colour"
             value: String(ucfg("folderColor", ""))
             pickerOptions: ["", "#3E7CB1", "#62BA46", "#F56300", "#FF3B30",

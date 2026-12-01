@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import ".."
 
 Column {
@@ -66,6 +67,11 @@ Column {
                 anchors.horizontalCenter: parent.horizontalCenter
                 asynchronous: true
                 mipmap: true
+                layer.enabled: Theme.iconTintActive
+                layer.effect: MultiEffect {
+                    colorization: Theme.iconTintAmount
+                    colorizationColor: Theme.iconTint
+                }
             }
 
             Item { width: 1; height: 10 }

@@ -33,7 +33,7 @@ QS_DIR = os.path.realpath(os.path.join(HERE, ".."))
 # auto mode: first installed match of each group, in this order (desktop ids /
 # binaries, lowercase). Keeps the Dock short, like a fresh Mac.
 AUTO_GROUPS = [
-    ["zen", "io.github.zen_browser.zen", "firefox", "librewolf", "brave-browser", "brave",
+    ["helium", "helium-browser", "zen", "io.github.zen_browser.zen", "firefox", "librewolf", "brave-browser", "brave",
      "google-chrome", "chromium", "vivaldi-stable", "org.gnome.epiphany", "pafari", "org.gnome.pafari"],
     ["org.mozilla.thunderbird", "thunderbird", "org.gnome.geary", "geary", "evolution"],
     ["org.telegram.desktop", "telegram-desktop", "telegramdesktop"],

@@ -13,6 +13,8 @@ Singleton {
 
     readonly property string iconsDir: Qt.resolvedUrl("../assets/icons/").toString()
     readonly property string iconScript: Qt.resolvedUrl("../scripts/dock_icon.sh").toString().replace(/^file:\/\//, "")
+    readonly property string darkIconScript: Qt.resolvedUrl("../scripts/generate_dark_icon_fallbacks.py").toString().replace(/^file:\/\//, "")
+    readonly property string importIconScript: Qt.resolvedUrl("../scripts/cache_external_icon.py").toString().replace(/^file:\/\//, "")
     readonly property string killScript: Qt.resolvedUrl("../scripts/kill_app.sh").toString().replace(/^file:\/\//, "")
 
     // Pinned apps come from ~/.config/revo-shell/dock.json (written by
@@ -67,18 +69,22 @@ Singleton {
     property var stackOpen: null
     // set by Dock.qml: maps a window class to the icon's local centre "x,y"
     property var iconLocalPos: null
+    property var minimizeLocalPos: null
 
     property var runningApps: []
     readonly property var dockItems: root.pinned.concat(root.runningApps)
     property var _running: []
     property var _iconCache: ({})
     property var darkSet: ({})
+    property var lightSet: ({})
     property var tintSet: ({})
     property bool _tintBusy: false
+    property bool _tintPending: false
     property string _tintFor: ""
     property bool _iconBusy: false
     property bool _iconDone: false
     property var _iconProc: null
+    property var _importProc: null
     property string _signature: ""
     property var badgeCounts: ({})
     readonly property string badgeScript: Qt.resolvedUrl("../scripts/badge_reader.sh").toString().replace(/^file:\/\//, "")
@@ -104,6 +110,10 @@ Singleton {
         running: true
         repeat: true
         onTriggered: { if (!_minPoll.running) _minPoll.running = true; }
+    }
+
+    function refreshMinimized() {
+        if (!_minPoll.running) _minPoll.running = true;
     }
 
     function _onMinJson(text) {
@@ -288,6 +298,20 @@ Singleton {
     function iconSource(icon) {
         if (!icon) return "";
         const isUrl = icon.startsWith("file://") || icon.startsWith("http") || icon.startsWith("image://");
+        if (isUrl) {
+            // dock_icon.sh returns file:// URLs even for our own curated icon
+            // files. Normalize those back to the shared icon name so runtime
+            // app icons receive the same Default/Dark/Tinted treatment as pins.
+            if (!icon.startsWith("file://")) return icon;
+            let localPath = icon.replace(/^file:\/\//, "");
+            try { localPath = decodeURIComponent(localPath); } catch (e) {}
+            const localIcons = root.iconsDir.replace(/^file:\/\//, "");
+            if (!localPath.startsWith(localIcons)) return icon;
+            icon = localPath.slice(localIcons.length);
+        }
+        // Explicit non-icon subdirectory paths remain deliberate artwork.
+        if (icon.includes("/") && !/^(dark|light|custom)\//.test(icon))
+            return root.iconsDir + icon;
         const base = icon.split("/").pop();
         if (Appearance.iconTintActive && root.tintSet[base] && root._tintFor === root.tintSlug)
             return root.tintDirUrl + base;
@@ -295,16 +319,43 @@ Singleton {
             if (root.darkSet[base])
                 return root.iconsDir + "dark/" + base;
         }
-        if (isUrl) return icon;
+        if (Appearance.effectiveIconStyle === "Default" && root.lightSet[base])
+            return root.iconsDir + "light/" + base;
         return root.iconsDir + icon;
     }
 
-    // downloads folder: tinted when a tint colour is active, otherwise the SVG
+    // Downloads artwork comes from the MacTahoe icon set. When a shell tint
+    // is active, use the baked exact wallpaper/custom tint of that same glyph;
+    // otherwise choose the closest native colour variant to the wallpaper.
     function folderSource() {
         const base = "folder-downloads.png";
         if (root.tintDirUrl.length > 0 && root.tintSet[base] && root._tintFor === root.tintSlug)
             return root.tintDirUrl + base;
-        return root.iconsDir + "folder-downloads.svg";
+
+        let hex = String(root.tintHex || Appearance.activeIconTint || "#56A1D3").replace("#", "");
+        if (hex.length === 3) hex = hex.split("").map(c => c + c).join("");
+        const r = parseInt(hex.slice(0, 2), 16) || 0;
+        const g = parseInt(hex.slice(2, 4), 16) || 0;
+        const b = parseInt(hex.slice(4, 6), 16) || 0;
+        const variants = [
+            { name: "default", r: 104, g: 181, b: 221 },
+            { name: "blue", r: 0, g: 110, b: 253 },
+            { name: "green", r: 39, g: 216, b: 61 },
+            { name: "grey", r: 104, g: 104, b: 104 },
+            { name: "nord", r: 90, g: 104, b: 133 },
+            { name: "orange", r: 255, g: 139, b: 29 },
+            { name: "purple", r: 170, g: 90, b: 220 },
+            { name: "red", r: 254, g: 52, b: 44 },
+            { name: "yellow", r: 255, g: 198, b: 29 }
+        ];
+        let best = variants[0];
+        let bestDistance = Infinity;
+        for (const v of variants) {
+            const dr = r - v.r, dg = g - v.g, db = b - v.b;
+            const distance = dr * dr + dg * dg + db * db;
+            if (distance < bestDistance) { best = v; bestDistance = distance; }
+        }
+        return root.iconsDir + "downloads/" + best.name + ".svg";
     }
 
     function iconFor(appId) {
@@ -425,19 +476,56 @@ Singleton {
         root._iconBusy = false;
         const path = text.trim();
         if (path) {
-            for (const item of root.runningApps) {
-                const it = item.appIds[0];
-                if (root._iconCache[it] === null && path) {
-                    root._iconCache[it] = "file://" + path;
-                    root.runningApps = root._buildExtras();
-                    break;
-                }
+            const localIcons = root.iconsDir.replace(/^file:\/\//, "");
+            if (path.startsWith(localIcons)) {
+                root._iconCache[id] = "file://" + path;
+                root.runningApps = root._buildExtras();
+            } else {
+                root._cacheExternalIcon(id, path);
+                root._iconDone = false;
+                _iconFailSafe.stop();
+                return;
             }
         } else {
             root._iconCache[id] = "";
         }
         root._iconDone = false;
         _iconFailSafe.stop();
+        root._resolveIcons();
+    }
+
+    function _cacheExternalIcon(id, path) {
+        if (root._importProc) {
+            root._importProc.destroy();
+            root._importProc = null;
+        }
+        root._iconBusy = true;
+        root._importProc = Qt.createQmlObject(`
+            import Quickshell.Io
+            Process {
+                command: ${JSON.stringify(["python3", "-I", root.importIconScript, path, id, root.iconsDir.replace(/^file:\/\//, "")])}
+                running: true
+                stdout: StdioCollector {
+                    onStreamFinished: root._externalIconResolved(${JSON.stringify(id)}, text)
+                }
+            }`, root, "externalIconImport");
+    }
+
+    function _externalIconResolved(id, text) {
+        if (root._importProc) {
+            root._importProc.destroy();
+            root._importProc = null;
+        }
+        root._iconBusy = false;
+        const path = (text || "").trim();
+        root._iconCache[id] = path ? "file://" + path : "";
+        root._iconCache = root._iconCache;
+        root.runningApps = root._buildExtras();
+
+        // Newly discovered host icons enter the same Dark/Tinted pipelines.
+        _darkScan.running = false;
+        _darkScan.running = true;
+        root._scheduleTint();
         root._resolveIcons();
     }
 
@@ -516,12 +604,12 @@ Singleton {
         stdout: StdioCollector {}
     }
 
-    // index of assets/icons/dark so the "Dark" icon style can swap in
-    // the themed variant of every icon that has one.
+    // Fill missing Dark renditions before indexing the appearance directory.
+    // Authored variants are preserved; legacy Linux icons get a subdued fallback.
     Process {
         id: _darkScan
         running: true
-        command: ["bash", "-c", "ls -1 " + root.iconsDir.replace(/^file:\/\//, "") + "dark 2>/dev/null"]
+        command: ["bash", "-c", "python3 -I '" + root.darkIconScript + "' '" + root.iconsDir.replace(/^file:\/\//, "") + "' '" + root.iconsDir.replace(/^file:\/\//, "") + "dark' >/dev/null 2>&1; ls -1 '" + root.iconsDir.replace(/^file:\/\//, "") + "dark' 2>/dev/null"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const m = {};
@@ -531,6 +619,23 @@ Singleton {
                 });
                 root.darkSet = m;
                 console.log("ICON_DARK_SET " + Object.keys(m).length);
+            }
+        }
+    }
+
+    Process {
+        id: _lightScan
+        running: true
+        command: ["bash", "-c", "ls -1 " + root.iconsDir.replace(/^file:\/\//, "") + "light 2>/dev/null"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const m = {};
+                text.split("\n").forEach(function (l) {
+                    const n = l.trim();
+                    if (n) m[n] = true;
+                });
+                root.lightSet = m;
+                console.log("ICON_LIGHT_SET " + Object.keys(m).length);
             }
         }
     }
@@ -550,7 +655,7 @@ Singleton {
     // colour in use: the icon colour while Tinted, otherwise the folder colour
     readonly property string tintHex: {
         if (Appearance.iconTintActive)
-            return String(Appearance.iconTint)
+            return String(Appearance.activeIconTint)
         const f = String(Appearance.folderColor || "")
         return f.length > 0 ? f : ""
     }
@@ -559,6 +664,7 @@ Singleton {
     readonly property string tintDir: tintHex.length > 0 ? tintRoot + tintSlug + "/" : ""
 
     function _scheduleTint() {
+        root._tintPending = true;
         _tintTimer.restart();
     }
 
@@ -569,20 +675,18 @@ Singleton {
             return;
         }
         if (root._tintBusy) return;
+        root._tintPending = false;
         const hex = root.tintHex;
-        if (root.tintSlug.length > 0 && root.tintSlug === root._tintFor && Object.keys(root.tintSet).length > 0)
-            return;
         const plain = root.iconsDir.replace(/^file:\/\//, "");
-        const dirs = plain + ":" + plain + "dark:" + plain + "light";
+        const dirs = plain + "dark:" + plain + "light:" + plain + "custom:" + plain;
         // one folder per colour: bake only when that colour was never baked,
         // so switching to an already prepared colour is instant.
         root._tintBusy = true;
         root._tintBusyHex = hex;
         _tintProc.command = ["bash", "-c",
             "D='" + root.tintDir + "'; " +
-            "if [ ! -f \"$D/.tint\" ]; then " +
             "nice -n 5 python3 '" + root.tintScript + "' '" + hex + "' '" + dirs + "' \"$D\"; " +
-            "fi; ls -1 \"$D\" 2>/dev/null"];
+            "ls -1 \"$D\" 2>/dev/null"];
         _tintProc.running = true;
     }
 
@@ -606,7 +710,7 @@ Singleton {
                 root._tintFor = root._tintBusyHex.replace("#", "").toLowerCase();
                 root._tintBusy = false;
                 console.log("ICON_TINT_SET " + Object.keys(m).length + " " + root._tintFor);
-                if (root.tintSlug !== root._tintFor)
+                if (root._tintPending || root.tintSlug !== root._tintFor)
                     root._scheduleTint();
             }
         }
@@ -615,6 +719,8 @@ Singleton {
     Connections {
         target: Appearance
         function onIconTintChanged() { root._scheduleTint(); }
+        function onIconTintModeChanged() { root._scheduleTint(); }
+        function onActiveIconTintChanged() { root._scheduleTint(); }
         function onFolderColorChanged() { root._scheduleTint(); }
         function onEffectiveIconStyleChanged() { root._scheduleTint(); }
     }

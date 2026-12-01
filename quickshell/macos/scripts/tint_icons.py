@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake a monochrome tint into the shell's icon artwork (macOS "Tinted" style).
+"""Bake a macOS-style dark-tint appearance into shell icon artwork.
 
 usage: tint_icons.py <hex-color> <dir>[:<dir>...] <outdir>
 
@@ -7,7 +7,6 @@ PNGs are tinted in place (same file name); SVGs are rasterised with
 rsvg-convert first and stored as <name>.png. One icon file name per line is
 printed on stdout; status goes to stderr.
 """
-import collections
 import glob
 import os
 import subprocess
@@ -20,6 +19,7 @@ warnings.filterwarnings('ignore', category=DeprecationWarning)
 from PIL import Image
 
 RASTER_SIZE = 160
+TINT_VERSION = "v3"
 
 
 def parse_hex(hexs):
@@ -73,34 +73,23 @@ def tint_file(src, dst, rgb):
     a = list(alpha.getdata())
     visible = sorted(gv for gv, av in zip(g, a) if av > 24)
     if visible:
-        lo = visible[max(0, int(len(visible) * 0.02))]
-        hi = visible[min(len(visible) - 1, int(len(visible) * 0.98))]
+        lo = visible[max(0, int(len(visible) * 0.01))]
+        hi = visible[min(len(visible) - 1, int(len(visible) * 0.99))]
     else:
         lo, hi = 0, 255
-    n_vis = len(visible)
-    if n_vis:
-        lo = visible[max(0, int(n_vis * 0.01))]
-        hi = visible[min(n_vis - 1, int(n_vis * 0.99))]
-        anchor = collections.Counter(visible).most_common(1)[0][0]
-    else:
-        lo, anchor, hi = 0, 128, 255
-    lo = min(lo, anchor)
-    hi = max(hi, anchor + 1)
-    # macOS-style duotone ramp anchored on the icon's dominant tone: that tone
-    # becomes exactly the chosen colour, highlights (glyphs) fade to white and
-    # shadows fall off to a darker shade of the same colour.
+    hi = max(hi, lo + 1)
+    # Tahoe's dark tint keeps the icon on a dark opaque ground and applies the
+    # selected theme colour to its brighter foreground. Preserve the source
+    # luminance so bevels, antialiasing and the icon's silhouette survive.
+    dark_ground = (20, 21, 25)
     luts = []
-    for c in rgb:
+    for index, c in enumerate(rgb):
         tbl = []
         for v in range(256):
-            if v <= anchor:
-                d = (anchor - v) / float(max(1, anchor - lo))
-                d = 0.0 if d < 0 else (1.0 if d > 1 else d)
-                out_v = c * (1.0 - 0.32 * d)
-            else:
-                w = (v - anchor) / float(hi - anchor)
-                w = 0.0 if w < 0 else (1.0 if w > 1 else w)
-                out_v = c + (255 - c) * w
+            w = (v - lo) / float(hi - lo)
+            w = 0.0 if w < 0 else (1.0 if w > 1 else w)
+            w = w ** 0.88
+            out_v = dark_ground[index] * (1.0 - w) + c * w
             tbl.append(min(255, int(out_v + 0.5)))
         luts.append(tbl)
     out = Image.merge('RGBA', (gray.point(luts[0]), gray.point(luts[1]),
@@ -123,28 +112,35 @@ def main():
     marker = os.path.join(dst, '.tint')
     os.makedirs(dst, exist_ok=True)
 
-    need = True
+    recolor = True
     try:
         with open(marker) as fh:
-            need = fh.read().strip().lower() != sys.argv[1].strip().lower()
+            recolor = fh.read().strip().lower() != TINT_VERSION + ':' + sys.argv[1].strip().lower()
     except OSError:
         pass
 
-    if need:
-        t0 = time.time()
-        n = 0
-        seen = set()
-        for d in dirs:
-            for pat in ('*.png', '*.PNG', '*.svg', '*.SVG'):
-                for f in glob.glob(os.path.join(d, pat)):
-                    base = os.path.splitext(os.path.basename(f))[0]
-                    if base in seen:
-                        continue
-                    seen.add(base)
-                    if tint_file(f, os.path.join(dst, base + '.png'), rgb):
-                        n += 1
+    t0 = time.time()
+    n = 0
+    seen = set()
+    # Dark assets are appearance-aware artwork from the system icon set;
+    # prefer them over the default rendition when the names overlap.
+    # On the same tint, only bake new files (for newly discovered apps).
+    for d in dirs:
+        for pat in ('*.png', '*.PNG', '*.svg', '*.SVG'):
+            for f in glob.glob(os.path.join(d, pat)):
+                base = os.path.splitext(os.path.basename(f))[0]
+                if base in seen:
+                    continue
+                seen.add(base)
+                target = os.path.join(dst, base + '.png')
+                if not recolor and os.path.exists(target):
+                    continue
+                if tint_file(f, target, rgb):
+                    n += 1
+    if recolor:
         with open(marker, 'w') as fh:
-            fh.write(sys.argv[1].strip().lower())
+            fh.write(TINT_VERSION + ':' + sys.argv[1].strip().lower())
+    if n:
         print('tinted %d icons in %.2fs' % (n, time.time() - t0), file=sys.stderr)
 
     for name in sorted(os.listdir(dst)):
