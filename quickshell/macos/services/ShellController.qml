@@ -109,13 +109,16 @@ Singleton {
         stderr: StdioCollector {}
     }
 
+    Process {
+        id: sessionExit
+        command: ["bash", (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/hypr/scripts/exit.sh"]
+    }
+
     function action(name) {
         if (name === "lock") { root.lock(); return; }
         if (name === "unlock") { root.unlock(); return; }
         if (name === "logout") {
-            // hyprctl dispatch exit is unavailable on this lua build; end the
-            // graphical logind session of the current user instead.
-            root.run("loginctl terminate-session $(loginctl list-sessions --no-legend 2>/dev/null | awk '$3==\"'$(whoami)'\" && $4!=\"-\" {print $1}' | head -1)");
+            if (!root.locked) sessionExit.running = true;
             return;
         }
         if (name === "sleep") { root.run("systemctl suspend"); return; }
