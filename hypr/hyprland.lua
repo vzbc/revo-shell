@@ -54,7 +54,11 @@ local liquid_so = first_existing({
     HOME_DIR .. "/.local/lib/hyprliquid.so",
 })
 if liquid_so then pcall(hl.plugin.load, liquid_so) end
-require("configs.hyprliquid")
+if hl.plugin.hyprglass then
+    require("configs.hyprglass")
+else
+    require("configs.hyprliquid")
+end
 require("configs.hypr3d")
 
 -- hyprwalk (SUPER + F11 window walk): same guard as above — the .so is looked

@@ -1,4 +1,5 @@
-if hl.plugin.hyprglass then    local hg = hl.plugin.hyprglass
+if hl.plugin.hyprglass then
+    local hg = hl.plugin.hyprglass
 
 
     -- Real Liquid Glass (matching shojiwm/liquid-glass.frag)
@@ -75,11 +76,8 @@ if hl.plugin.hyprglass then    local hg = hl.plugin.hyprglass
     })
 
 
-    hg.layer("macos:dock", {
-        preset = "liquid_true",
-        mask_mode = "alpha",
-        mask_threshold = 0.01,
-        live_resample = true,
+    hg.preset("liquid_dock", {
+        inherits = "liquid_true",
         blur_strength = 1.2,
         blur_iterations = 5,
         lens_distortion = 1.0,
@@ -88,12 +86,23 @@ if hl.plugin.hyprglass then    local hg = hl.plugin.hyprglass
         chromatic_aberration = 0.75,
     })
 
+    hg.layer("macos:dock", {
+        preset = "liquid_dock",
+        mask_mode = "alpha",
+        mask_threshold = 0.01,
+        live_resample = true,
+    })
 
-    hg.layer("macos:topbar", {
-        preset = "liquid_true",
-        mask_threshold = 0.1,
+
+    hg.preset("liquid_topbar", {
+        inherits = "liquid_true",
         blur_strength = 2.0,
         blur_iterations = 3,
+    })
+
+    hg.layer("macos:topbar", {
+        preset = "liquid_topbar",
+        mask_threshold = 0.1,
     })
 
 
@@ -109,14 +118,18 @@ if hl.plugin.hyprglass then    local hg = hl.plugin.hyprglass
     })
 
 
-    hg.layer("eqsh:blur", {
-        preset = "liquid_true",
-        mask_mode = "alpha",
-        mask_threshold = 0.01,
-        live_resample = true,
+    hg.preset("liquid_control_center", {
+        inherits = "liquid_true",
         blur_strength = 3.5,
         blur_iterations = 5,
         glass_opacity = 0.15,
+    })
+
+    hg.layer("eqsh:blur", {
+        preset = "liquid_control_center",
+        mask_mode = "alpha",
+        mask_threshold = 0.01,
+        live_resample = true,
     })
 
 
